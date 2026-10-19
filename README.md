@@ -39,9 +39,10 @@ python app.py            # 或直接双击 start.bat
 # http://127.0.0.1:8300
 ```
 
+- 解释器**自动检测**：`start.bat` / `guardian.bat` / `期货开关.vbs` 共用 `find_python.bat`，按「PATH → py 启动器 → 常见安装目录 → 项目 .venv」的顺序找 Python，**优先使用已装好依赖**的那个；找不到或缺依赖时直接给出可复制的安装命令（项目内不写死任何解释器路径）
 - 数据源：[AkShare](https://github.com/akfamily/akshare) + 新浪行情直连（约 3~5 秒延迟），覆盖国内各交易所主力连续合约
 - 日线使用**主连连续合约**（持仓为全市场口径），避免换月滚仓污染资金推断
-- AI：智谱 GLM / DeepSeek / 自定义 OpenAI 兼容端点，多服务商自动降级，Key 只保存在本机 `config.json`
+- AI：智谱 GLM / DeepSeek / AMD Token Factory / 自定义 OpenAI 兼容端点，多服务商自动降级，Key 只保存在本机 `config.json`；设置页打开即自动拉取该服务商的模型列表（下拉选择，也可手动输入）
 
 ## 配置 AI
 

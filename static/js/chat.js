@@ -89,7 +89,8 @@
   });
 
   // ---------- 设置 ----------
-  const PROVIDER_LABELS = { zhipu: "智谱 GLM", deepseek: "DeepSeek", custom: "自定义 / Coding Plan" };
+  const PROVIDER_LABELS = { zhipu: "智谱 GLM", deepseek: "DeepSeek", amd: "AMD Token Factory", custom: "自定义 / Coding Plan" };
+  let curModel = "";   // 已保存的模型名（打开设置时写入）
 
   $("#btnSettings").addEventListener("click", async () => {
     $("#settingsModal").classList.remove("hidden");
@@ -99,11 +100,13 @@
       sel.innerHTML = Object.keys(PROVIDER_LABELS).map((p) =>
         '<option value="' + p + '">' + PROVIDER_LABELS[p] + "</option>").join("");
       sel.value = d.provider;
-      $("#setModel").value = d.model || "";
+      curModel = d.model || "";
+      $("#setModelManual").value = "";
       $("#setKey").value = "";
       $("#setKey").placeholder = d.has_key ? "已配置（留空保持不变）" : "API Key";
       $("#customUrlRow").style.display = d.provider === "custom" ? "" : "none";
       $("#setCustomUrl").value = d.custom_base_url || "";
+      await loadModelList();   // 打开即自动拉取模型列表，无需手动点按钮
       // 风控参数
       const dg = await api("/api/discipline/config");
       const dis = dg.discipline || {};
@@ -120,7 +123,59 @@
   });
   $("#setProvider").addEventListener("change", (e) => {
     $("#customUrlRow").style.display = e.target.value === "custom" ? "" : "none";
+    curModel = "";                 // 换服务商后旧模型名不再适用
+    $("#aiModelsNote").textContent = "";
+    loadModelList();
   });
+
+  $("#setModel").addEventListener("change", () => {
+    const manual = $("#setModel").value === "__manual__";
+    $("#manualModelRow").style.display = manual ? "" : "none";
+    if (manual && !$("#setModelManual").value) $("#setModelManual").value = curModel || "";
+  });
+
+  // 模型下拉渲染：当前模型置顶，再加「手动输入」与服务商返回的全部模型
+  function renderModelSelect(items) {
+    const opts = [];
+    if (curModel && !items.some((x) => x.id === curModel)) {
+      opts.push('<option value="' + esc(curModel) + '">' + esc(curModel) + "（当前使用，不在列表中）</option>");
+    }
+    opts.push('<option value="__manual__">手动输入模型名…</option>');
+    items.forEach((x) => {
+      opts.push('<option value="' + esc(x.id) + '">' + esc(x.id) +
+        (x.desc ? " — " + esc(x.desc) : "") + "</option>");
+    });
+    const sel = $("#setModel");
+    sel.innerHTML = opts.join("");
+    const pick = curModel || (items.length ? items[0].id : "__manual__");
+    sel.value = pick;
+    if (!sel.value) sel.value = "__manual__";
+    $("#manualModelRow").style.display = sel.value === "__manual__" ? "" : "none";
+  }
+
+  // 拉取服务商模型列表（OpenAI 兼容 GET /models：AMD Token Factory / DeepSeek / 自定义）
+  async function loadModelList() {
+    const note = $("#aiModelsNote");
+    note.textContent = "拉取模型中…";
+    try {
+      const q = new URLSearchParams({ provider: $("#setProvider").value });
+      const bu = ($("#setCustomUrl").value || "").trim();   // 未保存的自定义端点
+      const k = ($("#setKey").value || "").trim();          // 未保存的 Key
+      if (bu) q.set("base_url", bu);
+      if (k) q.set("api_key", k);
+      const d = await api("/api/ai/models?" + q.toString());
+      const items = d.items || [];
+      renderModelSelect(items);
+      note.textContent = items.length
+        ? "已加载 " + items.length + " 个模型"
+        : "接口未返回模型，可手动输入";
+    } catch (e) {
+      renderModelSelect([]);
+      note.textContent = "拉取失败：" + e.message + "（可手动输入）";
+    }
+  }
+
+  $("#btnAiModels").addEventListener("click", loadModelList);
 
   $("#btnSaveSettings").addEventListener("click", async () => {
     try {
@@ -128,7 +183,9 @@
         method: "POST",
         body: JSON.stringify({
           provider: $("#setProvider").value,
-          model: $("#setModel").value,
+          model: $("#setModel").value === "__manual__"
+            ? $("#setModelManual").value.trim()
+            : $("#setModel").value,
           api_key: $("#setKey").value,
           custom_base_url: $("#setCustomUrl").value,
         }),

@@ -59,6 +59,11 @@ PROVIDERS = {
         "base_url": "https://api.deepseek.com",
         "default_model": "deepseek-flash",
     },
+    "amd": {
+        "label": "AMD Token Factory",
+        "base_url": "https://developer.amd.com.cn/radeon/api/v1",  # OpenAI 兼容（Radeon Cloud）
+        "default_model": "DeepSeek-V4-Flash",
+    },
     "custom": {
         "label": "自定义 / Coding Plan",
         "base_url": "",  # 由设置页填写（Coding Plan 等 OpenAI 兼容端点）
@@ -536,11 +541,17 @@ async def _hq_quote(symbol: str) -> Optional[dict]:
     last, prev_settle = n(8), n(10)
     if last is None:
         return None
-    info = _dir_cache.get("data", {}).get(symbol, {})
-    name = info.get("name", "") or (str(f[15]).strip() if len(f) > 15 else "")
+    # 目录按连续合约（RB0）建键，而这里拿到的是主力合约（RB2701），先按品种基码回查
+    base = re.sub(r"\d+$", "", symbol).upper() + "0"
+    data = _dir_cache.get("data", {})
+    info = data.get(base) or data.get(symbol) or {}
+    # 新浪 nf_ 字段：15=交易所简称（沪/郑），16=品种名（螺纹钢/黄金）
+    name = info.get("name") or (str(f[16]).strip() if len(f) > 16 else "")
     if not name:
         pm = re.match(r"^([A-Za-z]{1,2})", symbol)
         name = _PREFIX_CN.get(pm.group(1).upper(), "") if pm else ""
+    if not name and len(f) > 15:
+        name = str(f[15]).strip()
     change = round(last - prev_settle, 2) if prev_settle else None
     return {
         "symbol": symbol,
@@ -1679,6 +1690,58 @@ class AiConfigIn(BaseModel):
     api_key: str = ""
     clear_key: bool = False
     custom_base_url: str = ""
+
+
+@app.get("/api/ai/models")
+async def ai_models(provider: str = "", base_url: str = "", api_key: str = ""):
+    """拉取服务商可用模型列表（OpenAI 兼容 GET /models），供设置页选择模型。
+    base_url / api_key 仅用于「自定义」服务商在保存前预览，正式配置仍走 config.json。"""
+    cfg = load_config()
+    p = provider.strip() or (cfg["provider"] if cfg["provider"] in PROVIDERS else "zhipu")
+    if p not in PROVIDERS:
+        raise HTTPException(status_code=400, detail="不支持的服务商")
+    url = provider_base_url(cfg, p)
+    if p == "custom":
+        url = (base_url.strip() or url).rstrip("/")
+    if not url:
+        raise HTTPException(status_code=400, detail="请先填写自定义端点 URL")
+    key = api_key.strip() or cfg["api_keys"].get(p) or ""
+    # 未存 Key 时也发一个占位 Bearer：部分端点（如 AMD）未登录直接 401，占位符可先看到模型列表
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            resp = await client.get(
+                f"{url}/models",
+                headers={"Authorization": f"Bearer {key or 'placeholder'}"},
+            )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"无法连接模型列表接口：{type(e).__name__}: {str(e)[:120]}")
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            j = resp.json()
+            detail = str((j.get("error") or {}).get("message") or j.get("detail") or "")[:200]
+        except Exception:
+            pass
+        if resp.status_code == 401:
+            raise HTTPException(status_code=401, detail=detail or "API Key 无效或未配置，请先保存配置再获取")
+        raise HTTPException(status_code=502, detail=f"模型列表接口返回 {resp.status_code}：{detail or '未知错误'}")
+    try:
+        rows = resp.json().get("data") or []
+    except Exception:
+        raise HTTPException(status_code=502, detail="模型列表返回格式无法解析")
+    items = [
+        {"id": str(r["id"]), "desc": str(r.get("description") or r.get("name") or "")[:100]}
+        for r in rows if isinstance(r, dict) and r.get("id")
+    ]
+    for it in items:
+        # 官方描述是通用的运维模板句，对选模型没有信息量，去掉；只保留真正有用的提示
+        if it["desc"].startswith("Dynamic ") and "service managed by" in it["desc"]:
+            it["desc"] = ""
+        # 该模型只有文档 OCR 端点，不支持 /chat/completions（官方文档说明）
+        if "mineru" in it["id"].lower():
+            it["desc"] = "文档OCR专用，不支持对话" + ("；" + it["desc"] if it["desc"] else "")
+    items.sort(key=lambda x: x["id"].lower())
+    return {"ok": True, "provider": p, "base_url": url, "items": items}
 
 
 @app.post("/api/ai/config")

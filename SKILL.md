@@ -100,10 +100,10 @@ trader_profile.json  交易者画像（风格/教训/规则，注入 AI）
 
 - **GitHub**: [lilaosanxueai/futures-analyzer](https://github.com/lilaosanxueai/futures-analyzer)
 - **版本**: main@fb87d1c（v2.0.0 + 2026-09-15 强化系列，已推送 GitHub）
-- **语言**: Python 3.12（FastAPI + AkShare + httpx）
-- **本地路径**: `C:\Users\10166\.agents\skills\futures-analyzer`
-- **虚拟环境**: `.venv`（依赖已装：akshare 1.18.94 / fastapi 0.141.1 / pandas 3.0.5 / uvicorn 0.52.4 / pypinyin 0.55.0，v2 依赖无变化，直接复用）
-- 启动：`.venv\Scripts\python.exe app.py` 或双击 start.bat → http://127.0.0.1:8300
+- **语言**: Python 3.10+（FastAPI + AkShare + httpx；本机实测 3.14）
+- **本地路径**: 任意目录（启动脚本用 `%~dp0` 自适应，不依赖固定路径）
+- **解释器检测**: `find_python.bat` 自动探测本机 Python（PATH → py 启动器 → 常见安装目录 → 项目 .venv），优先用已装好依赖的那个；缺依赖时按 `requirements.txt` 安装（akshare / fastapi / uvicorn / httpx / pandas / pypinyin）
+- 启动：双击 start.bat（内部由 `find_python.bat` 选解释器）→ http://127.0.0.1:8300
 
 ## 本地同步记录（2026-09-15，v0826o → v2.0.0）
 

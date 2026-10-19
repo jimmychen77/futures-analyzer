@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>期货心理博弈分析</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/style.css?v=20260914b">
 </head>
 <body>
@@ -266,10 +267,17 @@
         <h3>AI 服务</h3>
         <div class="form-row">
           <select id="setProvider" class="select"></select>
-          <input id="setModel" placeholder="模型名（留空用默认）">
+          <select id="setModel" class="select"></select>
+        </div>
+        <div class="form-row" id="manualModelRow" style="display:none">
+          <input id="setModelManual" placeholder="手动输入模型名（留空用服务商默认）" autocomplete="off">
         </div>
         <div class="form-row"><input id="setKey" type="password" placeholder="API Key（留空保持不变）"></div>
         <div class="form-row" id="customUrlRow" style="display:none"><input id="setCustomUrl" placeholder="自定义端点 URL"></div>
+        <div class="form-row">
+          <button class="btn ghost sm" id="btnAiModels">刷新模型列表</button>
+          <span id="aiModelsNote" class="mini-note"></span>
+        </div>
         <div class="form-row">
           <button class="btn ghost sm" id="btnAiHealth">服务商体检</button>
           <span id="aiHealthResult" class="mini-note"></span>
@@ -413,6 +421,6 @@
 
 <script src="/static/js/base.js?v=20261016a"></script>
 <script src="/static/js/views.js?v=20261016a"></script>
-<script src="/static/js/chat.js?v=20261016a"></script>
+<script src="/static/js/chat.js?v=20261019a"></script>
 </body>
 </html>
