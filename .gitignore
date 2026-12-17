@@ -11,3 +11,8 @@ trades.json
 server.log_fix.py
 gate_log.json
 alerts.json
+
+# 技术分析模块：运行数据/缓存/备份不提交
+analysis/data/
+analysis/cache/
+analysis/*.zip

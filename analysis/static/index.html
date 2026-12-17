@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>技术分析 · 独立模块</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233b82f6'/%3E%3Cpath d='M6 23l6-6 4 3 9-11' stroke='%23fff' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/analysis/static/style.css?v=20261031c">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">Σ</div>
+    <div>
+      <div class="title">技术分析</div>
+      <div class="sub">独立模块 · 只读原数据 · 按需补齐</div>
+    </div>
+  </div>
+  <div class="tools">
+    <select id="symbolSel" title="品种"></select>
+    <select id="strategySel" title="交易机会策略"></select>
+    <select id="periodSel" title="周期">
+      <option value="1d">日线</option>
+      <option value="60m">60 分钟</option>
+      <option value="30m">30 分钟</option>
+      <option value="15m">15 分钟</option>
+      <option value="5m">5 分钟</option>
+      <option value="1m">1 分钟</option>
+      <option value="120m">120 分钟</option>
+    </select>
+    <button id="btnRefresh" title="强制重新拉取最新数据">刷新</button>
+    <button id="btnLatestSignal" title="切到当前策略支持的周期并定位最新机会">看最新机会</button>
+    <button id="btnUpdate" class="primary" title="批量补齐并写回 analysis/data">更新数据</button>
+    <a class="back" href="/">返回主界面</a>
+  </div>
+</header>
+
+<div class="statusbar">
+  <span class="badge" id="badgeData">数据 —</span>
+  <span class="badge" id="badgeStale">新鲜度 —</span>
+  <span class="badge" id="badgeFill">补齐 —</span>
+  <span class="badge" id="badgeServer">服务 —</span>
+  <span class="badge" id="badgeBuild">前端 v20261031c</span>
+</div>
+
+<main>
+  <section class="chartPanel">
+    <div class="chartHead">
+      <div class="priceHead">
+        <span class="sym" id="hSym">—</span>
+        <span class="last" id="hLast">—</span>
+        <span class="chg" id="hChg">—</span>
+      </div>
+      <div class="indToggles">
+        <label><input type="checkbox" data-ind="ma"> 均线</label>
+        <label><input type="checkbox" data-ind="boll"> 布林</label>
+        <span class="sep"></span>
+        <label>副图
+          <select id="subInd">
+            <option value="macd">MACD</option>
+            <option value="rsi">RSI</option>
+            <option value="kdj">KDJ</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="chkLog"> 对数轴</label>
+        <span class="sep"></span>
+        <label><input type="checkbox" id="chkSignals" checked> 机会标记</label>
+        <label><input type="checkbox" id="chkLevels" checked> 点位线</label>
+        <label><input type="checkbox" id="chkAi" checked> AI 线</label>
+      </div>
+    </div>
+    <div class="canvasWrap" id="canvasWrap">
+      <canvas id="chart"></canvas>
+      <div class="drawBar" id="drawBar">
+        <span class="drawTitle">画线</span>
+        <button type="button" class="dbtn active" data-tool="cursor" title="光标 / 拖拽平移（Esc）">↖</button>
+        <button type="button" class="dbtn" data-tool="hline" title="水平线：点击一个价位">─</button>
+        <button type="button" class="dbtn" data-tool="trend" title="趋势线：按住从起点拖到终点">╱</button>
+        <button type="button" class="dbtn" data-tool="rect" title="矩形：按住拖出一个区间">▭</button>
+        <button type="button" class="dbtn" data-tool="erase" title="橡皮擦：点击画线删除">⌫</button>
+        <span class="dsep"></span>
+        <button type="button" class="swatch active" data-color="#facc15" style="--c:#facc15" title="黄色"></button>
+        <button type="button" class="swatch" data-color="#38bdf8" style="--c:#38bdf8" title="蓝色"></button>
+        <button type="button" class="swatch" data-color="#f472b6" style="--c:#f472b6" title="粉色"></button>
+        <button type="button" class="swatch" data-color="#a3e635" style="--c:#a3e635" title="绿色"></button>
+        <span class="dsep"></span>
+        <button type="button" class="dbtn" id="btnAiDraw" title="调用 AI 读图，画趋势线 / 支撑阻力线并给交易计划">AI 画线</button>
+        <button type="button" class="dbtn" id="btnUndoDraw" title="撤销最后一条画线">撤销</button>
+        <button type="button" class="dbtn" id="btnClearDraw" title="清空当前品种/周期的画线">清空</button>
+        <span class="drawHint" id="drawHint"></span>
+      </div>
+      <div class="tip hidden" id="tip"></div>
+      <div class="tip signalTip hidden" id="signalTip" title="按住拖动"></div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="card" id="signalCard">
+      <h3 id="signalCardTitle">主程序视角 · 交易机会</h3>
+      <div id="signalBox" class="signalBox"><div class="hint">加载中…</div></div>
+    </div>
+    <div class="card" id="aiCard">
+      <h3>AI 画线 · 结构分析</h3>
+      <div class="aiActions">
+        <button type="button" class="primary" id="btnAiRun">AI 画线分析</button>
+        <button type="button" id="btnAiSave" disabled>保存为画线</button>
+        <button type="button" id="btnAiClear" disabled>清除 AI 线</button>
+      </div>
+      <div id="aiBox" class="aiBox"><div class="hint">点“AI 画线分析”，按日线方向 + 60m 区域 + 当前周期触发读取图表；不猜数据，不输出仓位。</div></div>
+    </div>
+    <div class="card">
+      <h3>指标值</h3>
+      <div class="kv" id="indTable"></div>
+    </div>
+    <div class="card">
+      <h3>数据信息</h3>
+      <div class="kv" id="dataInfo"></div>
+    </div>
+    <div class="card">
+      <h3>质量标记</h3>
+      <div class="kv" id="quality"></div>
+    </div>
+    <div class="card">
+      <h3>操作提示</h3>
+      <div class="hint">
+        滚轮缩放 · 拖拽平移 · 双击复位<br>
+        日线缺失会在打开时自动补齐并写回 data；<br>
+        1 分钟线每次更新追加约 1023 根，需多次累积。
+      </div>
+    </div>
+  </aside>
+</main>
+
+<section class="bottom">
+  <div class="panelTabs">
+    <button class="ptab active" data-panel="health">数据体检</button>
+    <button class="ptab" data-panel="log">更新日志</button>
+    <button class="ptab" data-panel="signals">交易机会</button>
+    <span class="grow"></span>
+    <input type="text" id="healthFilter" class="mini" placeholder="筛选代码…">
+    <select id="healthPeriod" class="mini">
+      <option value="">全部周期</option>
+      <option value="1d">日线</option>
+      <option value="1m">1 分钟</option>
+      <option value="5m">5 分钟</option>
+      <option value="15m">15 分钟</option>
+      <option value="30m">30 分钟</option>
+      <option value="60m">60 分钟</option>
+      <option value="120m">120 分钟</option>
+    </select>
+  </div>
+
+  <div class="pbody" id="panel-health">
+    <div class="healthCards" id="healthCards"></div>
+    <div class="tableWrap">
+      <table id="healthTable">
+        <thead>
+          <tr>
+            <th>周期</th><th>代码</th><th class="num">根数</th>
+            <th>起始</th><th>结束</th><th class="num">落后(天)</th><th class="num">重复</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="pbody hidden" id="panel-log">
+    <div class="tableWrap">
+      <table id="logTable">
+        <thead>
+          <tr>
+            <th>时间</th><th>代码</th><th>周期</th>
+            <th class="num">新增</th><th class="num">耗时(ms)</th><th>错误</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="pbody hidden" id="panel-signals">
+    <div class="signalNote" id="signalNote">—</div>
+    <div class="tableWrap">
+      <table id="signalTable">
+        <thead>
+          <tr>
+            <th>日期</th><th>方向</th><th>类型</th><th>性质</th>
+            <th class="num">入场</th><th class="num">止损</th>
+            <th class="num">止盈1</th><th class="num">止盈2</th>
+            <th class="num">止损距离</th><th>仓位/备注</th><th>回放</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<div class="mask hidden" id="updateMask">
+  <div class="modal">
+    <div class="modalHead">
+      <b>更新数据到最新</b>
+      <button class="x" id="btnCloseUpdate" title="关闭">×</button>
+    </div>
+    <div class="modalBody">
+      <div class="field">
+        <label>范围</label>
+        <label class="radio"><input type="radio" name="scope" value="current" checked> 当前品种</label>
+        <label class="radio"><input type="radio" name="scope" value="all"> 全部品种（较慢）</label>
+      </div>
+      <div class="note" id="updateTargetNote">当前品种：—</div>
+      <div class="field">
+        <label>周期</label>
+        <label class="chk"><input type="checkbox" value="1d" checked> 日线</label>
+        <label class="chk"><input type="checkbox" value="1m" checked> 1 分钟</label>
+        <label class="chk"><input type="checkbox" value="5m" checked> 5 分钟</label>
+        <label class="chk"><input type="checkbox" value="15m" checked> 15 分钟</label>
+        <label class="chk"><input type="checkbox" value="30m" checked> 30 分钟</label>
+        <label class="chk"><input type="checkbox" value="60m" checked> 60 分钟</label>
+      </div>
+      <div class="note">
+        新浪分钟接口单次最多 1023 根；1 分钟线需多次更新才能累积历史。
+        写盘为“临时文件 + 原子替换”，失败不会损坏原 parquet。
+      </div>
+      <div class="progressWrap hidden" id="progressWrap">
+        <div class="progress"><div class="bar" id="progressBar"></div></div>
+        <div class="progressText" id="progressText">—</div>
+      </div>
+      <div class="note" id="updateSummary"></div>
+      <div class="errors hidden" id="updateErrors"></div>
+    </div>
+    <div class="modalFoot">
+      <button id="btnCancelUpdate">关闭</button>
+      <button class="primary" id="btnStartUpdate">开始更新</button>
+    </div>
+  </div>
+</div>
+
+<script src="/analysis/static/app.js?v=20261031c"></script>
+</body>
+</html>

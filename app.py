@@ -5529,6 +5529,18 @@ async def index():
     )
 
 
+# ---------------------------------------------------------------- 技术分析（独立模块，可选）
+# 目录缺失 / 依赖异常时只记一条日志，不影响主程序启动与现有接口。
+try:
+    from analysis.router import router as _analysis_router
+
+    app.include_router(_analysis_router)
+except Exception as _analysis_exc:
+    import logging as _logging
+
+    _logging.getLogger("uvicorn.error").warning("[analysis] 模块未加载：%s", _analysis_exc)
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="127.0.0.1", port=8300)
