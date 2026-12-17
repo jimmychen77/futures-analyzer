@@ -249,7 +249,7 @@ async def strategies():
                 "id": "zone",
                 "name": "趋势突破 · 量仓确认",
                 "periods": ["1d", "60m", "15m"],
-                "desc": "v2.1：固定 D/H/M 评分 + 量仓分级；日线/15m 执行候选，60m 观察；TP1=2R、TP2=3R；回放计成本。",
+                "desc": "v2.1：固定 D/H/M 评分 + 量仓分级；日线要求近端反向位>=2R且最近关键位评分<=2，15m 要求 D=6/H>=4 且偏离MA20<=2ATR；60m 观察；TP1=2R、TP2=3R；回放计成本。",
             },
         ],
     }
@@ -283,6 +283,54 @@ async def overview():
     for r in rows:
         r["name"] = names.get(r["symbol"], "")
     return {"ok": True, "items": rows}
+
+
+# ------------------------------------------------------------------ 信号提醒（独立于主程序 alerts.json）
+
+class AlertScanReq(BaseModel):
+    include_watch: bool = False
+
+
+class AlertReadReq(BaseModel):
+    keys: Optional[list[str]] = None
+
+
+class AlertClearReq(BaseModel):
+    all: bool = False
+
+
+def _alert_mod():
+    from . import signal_alerts
+    return signal_alerts
+
+
+@router.get("/api/analysis/signal-alerts")
+async def signal_alerts_state():
+    sa = _alert_mod()
+    state = await asyncio.to_thread(sa.load_state)
+    return {"ok": True, **state}
+
+
+@router.post("/api/analysis/signal-alerts/scan")
+async def signal_alerts_scan(req: AlertScanReq):
+    sa = _alert_mod()
+    names = await _main_names()
+    state = await asyncio.to_thread(sa.scan, names, bool(req.include_watch))
+    return {"ok": True, **state}
+
+
+@router.post("/api/analysis/signal-alerts/read")
+async def signal_alerts_read(req: AlertReadReq):
+    sa = _alert_mod()
+    state = await asyncio.to_thread(sa.mark_read, req.keys)
+    return {"ok": True, **state}
+
+
+@router.post("/api/analysis/signal-alerts/clear")
+async def signal_alerts_clear(req: AlertClearReq):
+    sa = _alert_mod()
+    state = await asyncio.to_thread(sa.clear, not bool(req.all))
+    return {"ok": True, **state}
 
 
 # ------------------------------------------------------------------ 行情 + 指标

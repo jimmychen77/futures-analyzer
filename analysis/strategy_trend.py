@@ -13,6 +13,9 @@ v2.1 的关键口径：
 - 量能是硬门槛，5 期持仓变化只用于分级；weak/churn 只观察，不执行；
 - TP1=2R 固定退出，TP2=3R 仅作延伸参考；不做分批/移动止损；
 - 日线/15m 是可执行周期；60m 成本后优势太薄，默认只观察；
+- 质量闸门：日线要求近端反向关键位至少 2R 目标空间、且最近关键位评分 <=2；
+  15m 要求日线满分级共振（D=6）、60m 偏强（H>=4）且不远离 15m MA20（<=2 ATR）；
+  未通过闸门的信号保留在图上，但降为“观察”并写明原因；
 - 回放按下一根开盘入场，最大追价 0.3 ATR 是硬规则；
 - 回放扣除双边手续费、0.05 ATR 滑点和 0.01R 换月摊销，同时输出毛 R/净 R。
 
@@ -47,6 +50,15 @@ TP2_R = 3.0
 MAX_CHASE_ATR = 0.3
 COST_SLIP_ATR = 0.05
 COST_ROLL_R = 0.01
+
+# 质量闸门：先看位置/目标空间，再看共振，最后才看量仓。
+# 参数尽量少、可解释；目的是把“方向对但位置差/追高”的机会降为观察，
+# 不是把策略改成另一套指标系统。
+QUALITY_MIN_TARGET_R_1D = 2.0
+QUALITY_MAX_ZONE_SCORE_1D = 2
+QUALITY_MIN_DAILY_15M = 6
+QUALITY_MIN_MID_15M = 4
+QUALITY_MAX_EXT_ATR_15M = 2.0
 
 # 60m 成本后优势太薄：默认只观察，不生成可执行信号。
 EXECUTION_PERIODS = ("1d", "15m")
@@ -175,6 +187,26 @@ def _zones_for_context(daily_snap: Optional[dict], mid_snap: Optional[dict],
     return base._build_zones(levels, close, atr, tick)
 
 
+def _nearest_adverse_zone(zones: list[dict], entry: float,
+                          direction: str) -> Optional[dict]:
+    """最近的反向关键位：做多找上方阻力，做空找下方支撑。"""
+    if direction == "long":
+        cands = [
+            z for z in zones
+            if "阻力" in str(z.get("label") or "")
+            and math.isfinite(float(z.get("center") or 0))
+            and float(z.get("center") or 0) > entry
+        ]
+        return min(cands, key=lambda z: float(z["center"])) if cands else None
+    cands = [
+        z for z in zones
+        if "支撑" in str(z.get("label") or "")
+        and math.isfinite(float(z.get("center") or 0))
+        and float(z.get("center") or 0) < entry
+    ]
+    return max(cands, key=lambda z: float(z["center"])) if cands else None
+
+
 def _sr_list(zones: list[dict]) -> list[dict]:
     return [
         {
@@ -268,7 +300,8 @@ def _make_signal(*, i: int, d: pd.DataFrame, o, h, l, c,
                  mid_score: Optional[int], entry_score: Optional[int],
                  breakout_level: Optional[float], trigger: dict, vol: dict,
                  zones: list[dict], atr: float, tick: Optional[float],
-                 period: str, executable: bool, watch_reason: str) -> Optional[dict]:
+                 period: str, executable: bool, watch_reason: str,
+                 ext_atr: Optional[float] = None) -> Optional[dict]:
     n = len(c)
     # 收盘确认，下一根开盘执行；最新一根还没有下一根，用收盘价作参考。
     if i + 1 < n and math.isfinite(o[i + 1]) and o[i + 1] > 0:
@@ -325,10 +358,89 @@ def _make_signal(*, i: int, d: pd.DataFrame, o, h, l, c,
         grade = "A"
     if vol.get("grade") == "churn":
         grade = "B"
-    if vol.get("grade") in ("weak", "churn", "none") or period not in EXECUTION_PERIODS:
-        executable = False
-    if not executable and not watch_reason:
-        watch_reason = "只观察，不进入执行候选"
+
+    # ---- 质量闸门：目标空间 / 多级别共振 / 不追价 ----
+    quality_ok = True
+    quality_fail: list[str] = []
+    quality_note_parts: list[str] = []
+    overhead_zone = None
+    overhead_r = None
+    if period == "1d":
+        # 位置闸门 1：离最近反向关键位至少 2R，避免目标空间被近端阻力/支撑堵住。
+        overhead_zone = _nearest_adverse_zone(zones, entry, direction)
+        if overhead_zone is not None:
+            overhead_r = abs(float(overhead_zone["center"]) - entry) / risk
+            if overhead_r < QUALITY_MIN_TARGET_R_1D:
+                quality_ok = False
+                quality_fail.append(
+                    f"近端{'阻力' if direction == 'long' else '支撑'}距入场 "
+                    f"{overhead_r:.2f}R（<{QUALITY_MIN_TARGET_R_1D:.1f}R），目标空间不足"
+                )
+            else:
+                quality_note_parts.append(f"近端反向位距离 {overhead_r:.2f}R")
+        else:
+            quality_note_parts.append("近端无反向关键位，目标空间充足")
+        # 位置闸门 2：最近关键位本身不能太强，否则突破容易在区间内反复。
+        near_zone = min(zones, key=lambda z: abs(float(z["center"]) - entry)) if zones else None
+        if near_zone is not None:
+            near_score = int(near_zone.get("score") or 0)
+            if near_score > QUALITY_MAX_ZONE_SCORE_1D:
+                quality_ok = False
+                quality_fail.append(
+                    f"近端关键位评分 {near_score}/5（>{QUALITY_MAX_ZONE_SCORE_1D}），"
+                    "强支撑/阻力附近易反复"
+                )
+            else:
+                quality_note_parts.append(f"近端关键位评分 {near_score}/5")
+    elif period == "15m":
+        if trend_score < QUALITY_MIN_DAILY_15M:
+            quality_ok = False
+            quality_fail.append(
+                f"日线评分 D={trend_score}/6（<{QUALITY_MIN_DAILY_15M}），未形成满分共振"
+            )
+        if mid_score is None or int(mid_score) < QUALITY_MIN_MID_15M:
+            quality_ok = False
+            quality_fail.append(
+                f"60m评分 H={'—' if mid_score is None else int(mid_score)}/6"
+                f"（<{QUALITY_MIN_MID_15M}），中级别确认不足"
+            )
+        if ext_atr is not None and ext_atr > QUALITY_MAX_EXT_ATR_15M:
+            quality_ok = False
+            quality_fail.append(
+                f"收盘偏离 15m MA20 {ext_atr:.2f} ATR"
+                f"（>{QUALITY_MAX_EXT_ATR_15M:.1f}），不追价"
+            )
+        if quality_ok:
+            quality_note_parts.append(
+                f"D={trend_score}/6、H={int(mid_score or 0)}/6、"
+                f"偏离 MA20 {0.0 if ext_atr is None else ext_atr:.2f} ATR"
+            )
+    else:
+        quality_note_parts.append("60m 观察周期，不参与执行闸门")
+
+    base_exec = (
+        period in EXECUTION_PERIODS
+        and vol.get("grade") in ("strong", "ok")
+        and quality_ok
+    )
+    watch_parts: list[str] = []
+    if period == "60m":
+        watch_parts.append("60m 成本后优势太薄，暂列观察周期")
+    elif period not in EXECUTION_PERIODS:
+        watch_parts.append("只观察，不进入执行候选")
+    if vol.get("grade") == "weak":
+        watch_parts.append("量仓偏弱，只观察")
+    elif vol.get("grade") == "churn":
+        watch_parts.append("放量减仓/换手，只观察")
+    elif vol.get("grade") == "none":
+        watch_parts.append("量仓数据不足，只观察")
+    if period in ("1d", "15m") and not quality_ok:
+        watch_parts.extend(quality_fail)
+    executable = bool(base_exec)
+    if not executable and not watch_parts:
+        watch_parts.append("只观察，不进入执行候选")
+    watch_reason = "" if executable else "；".join(dict.fromkeys(watch_parts))
+    quality_note = "；".join(quality_note_parts + quality_fail)
 
     level_txt = "—" if breakout_level is None else f"{breakout_level:.2f}"
     reasons = [
@@ -350,6 +462,8 @@ def _make_signal(*, i: int, d: pd.DataFrame, o, h, l, c,
         )
     reasons += [
         f"量仓：{vol.get('text', '—')}（{vol.get('grade', 'none')}）",
+        f"质量闸门：{'通过' if quality_ok else '未通过'}"
+        + (f"（{quality_note}）" if quality_note else ""),
         f"执行等级：{grade}级；{'可执行候选' if executable else '观察：' + watch_reason}",
         f"执行：{exec_note}，参考入场 {entry:.2f}；止损 {stop:.2f}；"
         f"TP1 {tp1:.2f}（{rr1:.2f}R）；TP2 {tp2:.2f}（{rr2:.2f}R）",
@@ -385,6 +499,10 @@ def _make_signal(*, i: int, d: pd.DataFrame, o, h, l, c,
         "grade": grade,
         "executable": bool(executable),
         "watch_reason": "" if executable else watch_reason,
+        "quality_ok": bool(quality_ok),
+        "quality_note": quality_note,
+        "overhead_r": None if overhead_r is None else round(float(overhead_r), 2),
+        "ext_ma20_atr": None if ext_atr is None else round(float(ext_atr), 2),
         "position": "—",
         "entry": round(float(entry), 6),
         "signal_close": round(float(c[i]), 6),
@@ -624,16 +742,13 @@ def compute(df: pd.DataFrame, period: str = "1d",
             prof = base._profile(h, l, c, v, i)
         zones = _zones_for_context(daily_snap, mid_snap, prof, float(c[i]), atr_i, tick)
 
-        watch_reason = ""
-        if not executable:
-            if period == "60m":
-                watch_reason = "60m 成本后优势太薄，暂列观察周期"
-            elif vol.get("grade") == "weak":
-                watch_reason = "量仓偏弱，只观察"
-            elif vol.get("grade") == "churn":
-                watch_reason = "放量减仓/换手，只观察"
-            else:
-                watch_reason = "只观察，不进入执行候选"
+        # 追价辅助：当前周期收盘相对 MA20 的方向化偏离（ATR 倍数）。
+        # 只用于 15m 质量闸门；日线仍以目标空间和最大追价硬规则为主。
+        ext_atr = None
+        if period == "15m" and math.isfinite(ma20[i]) and atr_i > 0:
+            ext_atr = (
+                ((c[i] - ma20[i]) if direction == "long" else (ma20[i] - c[i])) / atr_i
+            )
 
         trig = {"name": trig_name, "key": trig_key}
         sig = _make_signal(
@@ -642,7 +757,7 @@ def compute(df: pd.DataFrame, period: str = "1d",
             entry_state=entry_state, daily_score=daily_score, mid_score=mid_score,
             entry_score=entry_score, breakout_level=level, trigger=trig,
             vol=vol, zones=zones, atr=atr_i, tick=tick, period=period,
-            executable=executable, watch_reason=watch_reason,
+            executable=executable, watch_reason="", ext_atr=ext_atr,
         )
         if sig is None:
             continue
@@ -745,6 +860,7 @@ def compute(df: pd.DataFrame, period: str = "1d",
             "chase_skipped": chase_skipped,
             "note": (
                 "v2.1：固定 D/H/M 评分；TP1=2R、TP2=3R；"
+                "日线要求近端反向位>=2R且最近关键位评分<=2，15m 要求 D=6/H>=4/偏离MA20<=2ATR；"
                 "日线/15m 可执行，60m 默认观察；weak/churn 只观察；"
                 "最大追价 0.3 ATR；回放扣手续费/滑点/换月。"
             ),
@@ -756,6 +872,7 @@ def compute(df: pd.DataFrame, period: str = "1d",
         "context": ctx,
         "note": (
             "趋势突破 v2.1：日线/60m 同向 + 放量 + 突破；15m 只做顺势回踩确认；"
+            "质量闸门：日线近端反向位>=2R且最近关键位评分<=2，15m D=6/H>=4 且偏离MA20<=2ATR；"
             "TP1=2R、TP2=3R；日线/15m 可执行，60m 观察；"
             "只做已收盘K线，规则回放不构成投资建议。"
         ),

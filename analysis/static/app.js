@@ -42,6 +42,8 @@
     drawings: [], tool: "cursor", drawColor: "#facc15",
     draft: null, geom: null, drawTimer: null,
     ai: null, aiLines: [], aiBusy: false,
+    alertState: null, alertKnown: new Set(), alertBusy: false, alertTimer: null,
+    alertAuto: true, alertWatch: false, focusAlertDate: null,
   };
 
   const C = {
@@ -124,6 +126,18 @@
     await load();
     loadHealth();
     loadLog();
+    S.alertAuto = localStorage.getItem("fa_analysis_alert_auto") !== "0";
+    S.alertWatch = localStorage.getItem("fa_analysis_alert_watch") === "1";
+    const autoAlert = $("#chkAlertAuto");
+    const watchAlert = $("#chkAlertWatch");
+    if (autoAlert) autoAlert.checked = S.alertAuto;
+    if (watchAlert) watchAlert.checked = S.alertWatch;
+    updateAlertNotifyBtn();
+    loadSignalAlerts({ initial: true });
+    if (S.alertTimer) clearInterval(S.alertTimer);
+    S.alertTimer = setInterval(() => {
+      if (S.alertAuto && document.visibilityState !== "hidden") scanSignalAlerts(false);
+    }, 300000);
     if (location.hash === "#signals") {
       const b = $$(".ptab").find((x) => x.dataset.panel === "signals");
       if (b) b.click();
@@ -235,6 +249,36 @@
     if (saveAi) saveAi.addEventListener("click", saveAiLines);
     const clearAi = document.getElementById("btnAiClear");
     if (clearAi) clearAi.addEventListener("click", clearAiLines);
+
+    const btnAlertScan = $("#btnAlertScan");
+    if (btnAlertScan) btnAlertScan.addEventListener("click", () => scanSignalAlerts(true));
+    const btnAlertNotify = $("#btnAlertNotify");
+    if (btnAlertNotify) btnAlertNotify.addEventListener("click", requestAlertNotify);
+    const btnAlertRead = $("#btnAlertRead");
+    if (btnAlertRead) btnAlertRead.addEventListener("click", () => markAlertsRead());
+    const btnAlertClear = $("#btnAlertClear");
+    if (btnAlertClear) btnAlertClear.addEventListener("click", clearReadAlerts);
+    const chkAlertAuto = $("#chkAlertAuto");
+    if (chkAlertAuto) {
+      chkAlertAuto.addEventListener("change", (e) => {
+        S.alertAuto = !!e.target.checked;
+        localStorage.setItem("fa_analysis_alert_auto", S.alertAuto ? "1" : "0");
+      });
+    }
+    const chkAlertWatch = $("#chkAlertWatch");
+    if (chkAlertWatch) {
+      chkAlertWatch.addEventListener("change", (e) => {
+        S.alertWatch = !!e.target.checked;
+        localStorage.setItem("fa_analysis_alert_watch", S.alertWatch ? "1" : "0");
+      });
+    }
+    const alertBox = $("#alertBox");
+    if (alertBox) {
+      alertBox.addEventListener("click", (e) => {
+        const item = e.target.closest("[data-alert-key]");
+        if (item) openAlertByKey(item.dataset.alertKey);
+      });
+    }
 
     const cv = $("#chart");
     cv.style.cursor = "grab";
@@ -552,7 +596,16 @@
       renderAi();
       renderBadges();
       draw();
-      if (S.focusLatestAfterLoad) {
+      if (S.focusAlertDate) {
+        const targetDate = S.focusAlertDate;
+        S.focusAlertDate = null;
+        const hit = (S.signals || []).find((x) => x.d === targetDate);
+        if (hit) {
+          focusSignal(hit.i);
+        } else {
+          toast(`已切到 ${S.sym} ${S.period}，但当前窗口没有找到 ${targetDate} 的信号`, "warn");
+        }
+      } else if (S.focusLatestAfterLoad) {
         S.focusLatestAfterLoad = false;
         const latest = S.signals[S.signals.length - 1];
         if (latest) focusSignal(latest.i);
@@ -588,6 +641,244 @@
   function setButtons(on) {
     $("#btnRefresh").disabled = !on;
     $("#btnUpdate").disabled = !on;
+  }
+
+  /* ---------------------------------------------------------------- 信号提醒 */
+
+  function parseStampMs(s) {
+    if (!s) return 0;
+    const t = Date.parse(String(s).replace(" ", "T"));
+    return isFinite(t) ? t : 0;
+  }
+
+  function updateAlertNotifyBtn() {
+    const b = $("#btnAlertNotify");
+    if (!b) return;
+    if (!("Notification" in window)) {
+      b.textContent = "浏览器不支持通知";
+      b.disabled = true;
+      return;
+    }
+    const p = Notification.permission;
+    b.textContent = p === "granted" ? "通知已开启" : (p === "denied" ? "通知被拒绝" : "开启通知");
+    b.disabled = p === "denied";
+  }
+
+  async function requestAlertNotify() {
+    if (!("Notification" in window)) { toast("当前浏览器不支持系统通知", "warn"); return; }
+    if (Notification.permission === "granted") { toast("浏览器通知已开启", "ok"); return; }
+    if (Notification.permission === "denied") {
+      toast("浏览器已拒绝通知，请在站点设置中允许后再试", "warn");
+      return;
+    }
+    try {
+      const p = await Notification.requestPermission();
+      updateAlertNotifyBtn();
+      if (p === "granted") {
+        toast("已开启浏览器通知；有新信号时会弹出提示", "ok");
+        try {
+          new Notification("技术分析信号提醒", { body: "通知已开启，发现新信号时会在这里提醒。" });
+        } catch (e) { /* ignore */ }
+      } else {
+        toast("未授权浏览器通知，仍会在页面内显示提醒", "warn");
+      }
+    } catch (e) {
+      toast("开启通知失败：" + e.message, "err");
+    }
+  }
+
+  function alertPayloadText(a) {
+    const dir = a.dir === "long" ? "多" : "空";
+    return `${a.symbol}${a.name ? " " + a.name : ""} · ${a.period_label || a.period} · ${dir} · ${a.label || ""} · 入场 ${fmt(a.entry)} / 止损 ${fmt(a.stop)}`;
+  }
+
+  function notifyNewAlerts(keys) {
+    const state = S.alertState;
+    if (!state || !keys || !keys.length) return;
+    const byKey = new Map((state.alerts || []).map((a) => [a.key, a]));
+    const fresh = keys.map((k) => byKey.get(k)).filter(Boolean);
+    if (!fresh.length) return;
+    toast(`发现 ${fresh.length} 条新信号提醒：${fresh.slice(0, 2).map((a) => `${a.symbol} ${a.dir === "long" ? "多" : "空"}`).join("、")}`, "ok");
+    if ("Notification" in window && Notification.permission === "granted") {
+      fresh.slice(0, 3).forEach((a) => {
+        try {
+          new Notification("技术分析信号提醒", {
+            body: alertPayloadText(a),
+            tag: "fa-alert-" + a.key,
+            silent: false,
+          });
+        } catch (e) { /* ignore */ }
+      });
+    }
+  }
+
+  function renderAlertBox() {
+    const box = $("#alertBox");
+    if (!box) return;
+    const state = S.alertState;
+    const alerts = (state && state.alerts) || [];
+    const unread = alerts.filter((a) => !a.read).length;
+    const badge = $("#alertUnread");
+    if (badge) {
+      badge.textContent = String(unread);
+      badge.classList.toggle("hidden", unread <= 0);
+    }
+    const meta = $("#alertMeta");
+    if (meta) {
+      if (!state || !state.updated_at) {
+        meta.textContent = "尚未扫描；点“扫描最新信号”开始。";
+      } else {
+        const bits = [
+          "更新 " + state.updated_at,
+          "数据至 " + (state.data_end || "—"),
+          `扫描 ${state.scanned || 0}`,
+          `命中 ${state.found || 0}`,
+          `新增 ${state.new || 0}`,
+        ];
+        if (state.skipped_stale) bits.push(`跳过陈旧 ${state.skipped_stale}`);
+        meta.innerHTML = esc(bits.join(" · ")) +
+          ((state.errors && state.errors.length)
+            ? `<br><span class="up">部分失败 ${state.errors.length} 条：${esc(state.errors[0])}</span>`
+            : "");
+      }
+    }
+    if (!alerts.length) {
+      box.innerHTML = `<div class="hint">暂无提醒。只提醒日线/15m 最近 N 根内、尚未走完且通过质量闸门的机会；可在上方勾选“含观察”。</div>`;
+      return;
+    }
+    const sorted = alerts.slice().sort((a, b) => {
+      if (!!a.read !== !!b.read) return a.read ? 1 : -1;
+      return String(b.first_seen || "").localeCompare(String(a.first_seen || ""));
+    });
+    const shown = sorted.slice(0, 12);
+    box.innerHTML = shown.map((a) => {
+      const dir = a.dir === "long" ? "long" : "short";
+      const unreadCls = a.read ? "" : " unread";
+      const gradeCls = a.grade === "A" ? "gA" : "gB";
+      const note = a.executable
+        ? `质量闸门通过${a.quality_note ? "：" + a.quality_note : ""}`
+        : (a.watch_reason || a.quality_note || "观察");
+      return `<div class="alertItem${unreadCls}" data-alert-key="${esc(a.key)}" title="点击切换并定位到该信号">
+        <div class="alertTop">
+          <span class="sigTag ${dir}">${a.dir === "long" ? "多" : "空"}</span>
+          <b>${esc(a.symbol)}${a.name ? " · " + esc(a.name) : ""}</b>
+          <span class="muted">${esc(a.period_label || a.period || "")}</span>
+          <span class="sigTag ${gradeCls}">${esc(a.grade || "")}级</span>
+          ${a.executable ? "" : `<span class="sigTag">观察</span>`}
+          ${a.read ? "" : `<span class="alertDot"></span>`}
+        </div>
+        <div class="alertSub">${esc(a.date || "")} · ${esc(a.label || "")} · 入场 <b>${fmt(a.entry)}</b> · 止损 <b>${fmt(a.stop)}</b> · TP1 <b>${fmt(a.tp1)}</b></div>
+        <div class="alertSub">${esc(note)}</div>
+      </div>`;
+    }).join("") + (sorted.length > shown.length
+      ? `<div class="hint">还有 ${sorted.length - shown.length} 条，点“全部已读”或“清除已读”整理。</div>`
+      : "");
+  }
+
+  async function loadSignalAlerts(opts) {
+    try {
+      const state = await api("/api/analysis/signal-alerts");
+      S.alertState = state;
+      if (opts && opts.initial) {
+        S.alertKnown = new Set((state.alerts || []).map((a) => a.key));
+      }
+      renderAlertBox();
+      if (opts && opts.initial) {
+        const unread = (state.alerts || []).filter((a) => !a.read).length;
+        if (unread) toast(`有 ${unread} 条未读信号提醒`, "warn");
+      }
+      const stale = !state.updated_at || (Date.now() - parseStampMs(state.updated_at) > 300000);
+      if (opts && opts.initial && stale && !S.alertBusy) {
+        scanSignalAlerts(false, true);
+      }
+    } catch (e) {
+      const box = $("#alertBox");
+      if (box) box.innerHTML = `<div class="hint">读取提醒失败：${esc(e.message)}</div>`;
+    }
+  }
+
+  async function scanSignalAlerts(manual, silent) {
+    if (S.alertBusy) return;
+    S.alertBusy = true;
+    const btn = $("#btnAlertScan");
+    const oldTxt = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "扫描中…"; }
+    try {
+      const state = await api("/api/analysis/signal-alerts/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ include_watch: !!S.alertWatch }),
+      });
+      S.alertState = state;
+      const keys = Array.isArray(state.new_keys) ? state.new_keys : [];
+      S.alertKnown = new Set([...(S.alertKnown || []), ...(state.alerts || []).map((a) => a.key)]);
+      renderAlertBox();
+      if (!silent) notifyNewAlerts(keys);
+      if (manual && !keys.length) {
+        toast(`扫描完成：命中 ${state.found || 0} 条，暂无新信号`, "ok");
+      }
+    } catch (e) {
+      toast("扫描信号失败：" + e.message, "err");
+    } finally {
+      S.alertBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = oldTxt || "扫描最新信号"; }
+    }
+  }
+
+  async function markAlertsRead(keys) {
+    try {
+      const body = keys && keys.length ? { keys } : {};
+      const state = await api("/api/analysis/signal-alerts/read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      S.alertState = state;
+      renderAlertBox();
+    } catch (e) {
+      toast("标记已读失败：" + e.message, "err");
+    }
+  }
+
+  async function clearReadAlerts() {
+    try {
+      const state = await api("/api/analysis/signal-alerts/clear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ all: false }),
+      });
+      S.alertState = state;
+      renderAlertBox();
+    } catch (e) {
+      toast("清除已读失败：" + e.message, "err");
+    }
+  }
+
+  function openAlertByKey(key) {
+    const state = S.alertState;
+    const a = state && (state.alerts || []).find((x) => x.key === key);
+    if (!a) return;
+    if (!a.read) {
+      a.read = true;
+      renderAlertBox();
+      markAlertsRead([key]);
+    }
+    S.strategy = "zone";
+    localStorage.setItem("fa_analysis_strategy", S.strategy);
+    const stSel = $("#strategySel");
+    if (stSel) stSel.value = S.strategy;
+    updateSignalCardTitle();
+    S.sym = a.symbol;
+    S.period = a.period;
+    localStorage.setItem("fa_analysis_sym", S.sym);
+    localStorage.setItem("fa_analysis_period", S.period);
+    const symSel = $("#symbolSel");
+    if (symSel) symSel.value = S.sym;
+    const perSel = $("#periodSel");
+    if (perSel) perSel.value = S.period;
+    S.focusAlertDate = a.date;
+    S.focusLatestAfterLoad = false;
+    load();
   }
 
   /* ---------------------------------------------------------------- 侧栏 */
@@ -1965,7 +2256,7 @@
       return;
     }
     note.textContent = S.signalNote
-      || "趋势突破 v2.1：固定 D/H/M 评分；TP1=2R、TP2=3R；日线/15m 可执行，60m 观察；weak/churn 只观察；回放计手续费/滑点/换月，不构成投资建议。";
+      || "趋势突破 v2.1：固定 D/H/M 评分；日线近端反向位>=2R且最近关键位评分<=2，15m 要求 D=6/H>=4 且偏离MA20<=2ATR；TP1=2R、TP2=3R；60m 观察；weak/churn 只观察；回放计手续费/滑点/换月，不构成投资建议。";
     const rows = (S.signals || []).slice().reverse();
     if (!rows.length) {
       body.innerHTML = `<tr><td colspan="11" class="muted">当前窗口没有趋势突破/回踩确认信号。</td></tr>`;

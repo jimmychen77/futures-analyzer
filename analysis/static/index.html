@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>技术分析 · 独立模块</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233b82f6'/%3E%3Cpath d='M6 23l6-6 4 3 9-11' stroke='%23fff' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/analysis/static/style.css?v=20261031c">
+<link rel="stylesheet" href="/analysis/static/style.css?v=20261217a">
 </head>
 <body>
 
@@ -99,6 +99,21 @@
     <div class="card" id="signalCard">
       <h3 id="signalCardTitle">主程序视角 · 交易机会</h3>
       <div id="signalBox" class="signalBox"><div class="hint">加载中…</div></div>
+    </div>
+    <div class="card" id="alertCard">
+      <h3>信号提醒 <span id="alertUnread" class="alertBadge hidden">0</span></h3>
+      <div class="alertActions">
+        <button type="button" class="primary" id="btnAlertScan">扫描最新信号</button>
+        <button type="button" id="btnAlertNotify">开启通知</button>
+        <button type="button" id="btnAlertRead">全部已读</button>
+        <button type="button" id="btnAlertClear">清除已读</button>
+      </div>
+      <div class="alertOpts">
+        <label><input type="checkbox" id="chkAlertWatch"> 含观察</label>
+        <label><input type="checkbox" id="chkAlertAuto" checked> 自动刷新（5分钟）</label>
+      </div>
+      <div id="alertMeta" class="alertMeta"></div>
+      <div id="alertBox" class="alertBox"><div class="hint">点“扫描最新信号”或等待自动刷新；仅提醒最近未走完的趋势机会。</div></div>
     </div>
     <div class="card" id="aiCard">
       <h3>AI 画线 · 结构分析</h3>
@@ -238,6 +253,6 @@
   </div>
 </div>
 
-<script src="/analysis/static/app.js?v=20261031c"></script>
+<script src="/analysis/static/app.js?v=20261217a"></script>
 </body>
 </html>

@@ -309,6 +309,31 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .sigSRow b { text-align: right; color: var(--text-strong); }
 .sigSRow .muted { color: var(--muted); font-size: 10px; }
 
+/* ---------------------------------------------------------------- 信号提醒卡 */
+.alertActions { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.alertActions button { padding: 4px 8px; font-size: 11px; }
+.alertOpts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+.alertOpts label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+.alertOpts input { accent-color: var(--primary); }
+.alertBadge {
+  display: inline-block; min-width: 16px; height: 16px; line-height: 16px;
+  text-align: center; border-radius: 999px; padding: 0 5px;
+  font-size: 10px; font-weight: 700; color: #fff; background: var(--danger);
+}
+.alertMeta { font-size: 10px; color: var(--muted); line-height: 1.55; margin-bottom: 6px; word-break: break-word; }
+.alertBox { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.alertItem {
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px;
+  background: var(--panel-2); cursor: pointer; display: flex; flex-direction: column; gap: 3px;
+}
+.alertItem:hover { border-color: var(--primary); }
+.alertItem.unread { border-left: 3px solid var(--primary); }
+.alertTop { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 12px; }
+.alertTop b { color: var(--text-strong); }
+.alertSub { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.alertSub b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.alertDot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); display: inline-block; }
+
 /* ---------------------------------------------------------------- AI 画线卡 */
 .aiActions { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .aiActions button { padding: 4px 8px; font-size: 11px; }
